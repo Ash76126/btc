@@ -61,6 +61,11 @@ button.lab,.u{text-decoration:underline dotted;text-decoration-thickness:1px;tex
 .btn:active{background:#3d4653}
 .sum{padding:10px 16px 4px;border-bottom:1px solid var(--line)}.sum .val{margin-bottom:6px}
 .empty{padding:34px 24px 30px;text-align:center;color:var(--grey);border-bottom:1px solid var(--line)}.empty b{display:block;color:var(--ink);font-weight:500;font-size:16px;margin-bottom:6px}.empty .btn{width:150px;margin-top:16px;color:var(--ink)}
+.none{padding:15px 16px;text-align:center;color:var(--grey);border-bottom:1px solid var(--line)}
+.wt{padding:20px 16px 13px;border-bottom:1px solid var(--line);font-size:12.6px;line-height:18px;color:var(--grey)}.wt b{display:block;font-size:16.5px;line-height:23px;font-weight:600;color:var(--ink)}
+.wl{display:grid;grid-template-columns:1fr auto;gap:4px 14px;width:100%;padding:13px 16px;border-bottom:1px solid var(--line);font-size:12.6px;line-height:18px;color:var(--grey);text-align:left}
+.wl b{font-size:16px;line-height:22px;font-weight:500;letter-spacing:-.1px}.wl b:first-child{display:flex;align-items:center;color:var(--ink)}.wl :nth-child(2):not(.red):not(.green):not(.yellow){color:var(--ink)}.wl>:nth-child(even){text-align:right;white-space:nowrap}
+.wl.off b:first-child,.wl.off :nth-child(2){color:var(--grey)!important;font-weight:400}button.wl:active{background:var(--tag)}.wl .side{line-height:15.5px}
 .h{padding:16px 16px 6px;font-size:14px;font-weight:600}
 .li{padding:9px 16px 10px;border-bottom:1px solid var(--tag)}.li div{display:flex;justify-content:space-between;gap:12px}.li b{font-weight:500}.li p{margin:2px 0 0;font-size:12px;line-height:17px;color:var(--grey)}
 .pad{padding:14px 16px}
@@ -170,7 +175,7 @@ const span=s=>{const h=Math.round(s/3600);return h<48?h+' h':n2(s/86400,1)+' day
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 // ---------- state ----------
-let OFF=0,DATA=null,S=null,MARK=null,PREV=null,STATE='load',MSG='',busy=false,again=0,lastMsg=0,ws=null,dirty=true,down=false,shot=null,more=20;
+let OFF=0,DATA=null,S=null,UPTO=0,MARK=null,PREV=null,STATE='load',MSG='',busy=false,again=0,lastMsg=0,ws=null,dirty=true,down=false,shot=null,more=20;
 const UI=Object.assign({view:'futures',tab:'pos',lev:3,tf:'4h',chart:false,sound:true,awake:false},store.get('btcpaper.ui')||{});UI.view=UI.view||'futures';
 const now=()=>(Date.now()+OFF)/1000,save=()=>store.set('btcpaper.ui',{lev:UI.lev,tf:UI.tf,sound:UI.sound,awake:UI.awake});
 // ---------- public data ----------
@@ -210,7 +215,7 @@ async function load(){
     store.set('btcpaper.data',DATA);
   }catch(e){again++;MSG=e&&e.message||'no connection';if(!(STATE==='live'&&/not there yet/.test(MSG)&&now()%H1<120))STATE='down';setTimeout(load,Math.min(60,4*again)*1000)}   // right after the full hour the sources need a few seconds
   busy=false;dirty=true}
-function compute(){const {D,F,H,R}=DATA;S=simulate(D,F,R&&R[0]+H1>now()-7200?[...H,R]:H,new Map(DATA.fund),new Map(DATA.crowd),START,MONEY);news()}
+function compute(){const {D,F,H,R}=DATA,K=R&&R[0]+H1>now()-7200?[...H,R]:H;UPTO=K[K.length-1][0]+H1;S=simulate(D,F,K,new Map(DATA.fund),new Map(DATA.crowd),START,MONEY);news()}
 // ---------- realtime signal: a trade opened or closed while the page is open ----------
 let told=null,audio=null,lock=null,hideT=0;
 function happened(){                     // all openings and closings so far, newest first; a trade opened and closed inside the running hour counts when the hour is over
@@ -237,21 +242,25 @@ async function poll(){                    // spare way for the price when the li
 // ---------- numbers for the screen ----------
 function model(){
   const p=MARK||DATA.H[DATA.H.length-1][4],P=BOOKS.map(b=>S.P[b]).filter(x=>x&&x.u>0),E=S.eq(p),net=P.reduce((a,x)=>a+x.u*x.side,0),gross=P.reduce((a,x)=>a+x.u,0)*p,T=S.T.filter(x=>x.u>0),liq=net?net>0?(p-E/net)/(1-MAINT):(p-E/net)/(1+MAINT):0;
-  const upl=P.reduce((a,x)=>a+x.u*x.side*(p-x.ep),0),won=T.filter(x=>x.pnl>0),t=now(),t4=Math.floor(t/H4)*H4,tD=Math.floor(t/D1)*D1;
+  const upl=P.reduce((a,x)=>a+x.u*x.side*(p-x.ep),0),won=T.filter(x=>x.pnl>0),t=Math.min(now(),UPTO-1),t4=Math.floor(t/H4)*H4,tD=Math.floor(t/D1)*D1;
   return {p,P,E,net,gross,T,liq,upl,won,t,t4,tD,ratio:E>0?MAINT*Math.abs(net)*p/E:0,started:t>=START}}
-function orders(m){                       // waiting entries, also the ones that add to a winner
+function orders(m,Q=S){                   // waiting entries, also the ones that add to a winner
   const o=[];if(!m.started)return o;
   const size=(b,s,l,d)=>{const e=m.E,r=MAXLEV*e-m.gross,u=r>0?Math.min(e*RISK[b[0]][s<0?1:0]/d,r/l):0;return u*l>=10?Math.floor(u*1e5)/1e5:0};
-  for(const b of BOOKS){const x=S.O[b];if(x)o.push({b,s:x[0],l:x[1],d:x[2],u:size(b,x[0],x[1],x[2]),till:b==='q'?m.t4+H4:m.tD+D1})}
+  for(const b of BOOKS){const x=Q.O[b];if(x)o.push({b,s:x[0],l:x[1],d:x[2],u:size(b,x[0],x[1],x[2]),till:b==='q'?m.t4+H4:m.tD+D1})}
   for(const x of m.P)if(x.book[0]==='m'&&!x.add){const l=x.ep+x.side*x.dist,b='a'+x.book.slice(1);o.push({b,s:x.side,l,d:x.dist,u:size(b,x.side,l,x.dist),till:0})}
   return o.sort((a,b)=>Math.abs(a.l/m.p-1)-Math.abs(b.l/m.p-1))}
-function reasons(m){                      // why a part has no order now
-  const r=[];if(!m.started)return r;const s=S.side(m.tD),f4=S.funding(m.t4),fD=S.funding(m.tD),need=s>0?'longs need less than 15%':'shorts need more than 5%',money=f=>`Funding is ${n2(f,1)}% a year, ${need}`;
-  for(const b of ['m5','m10','m20','q']){if(S.P[b]||S.O[b])continue;const from=b==='q'?m.t4:m.tD,next=from+(b==='q'?H4:D1),ok=b==='q'?S.allowed(m.t4,s):S.allowed(m.tD,s),done=S.T.some(x=>x.book===b&&x.t2>=from);
-    r.push([b,done?`A trade closed. New order at ${clock(next)}`:b==='q'&&!S.qF[S.iF.get(m.t4-H4)]?'The last days were not quiet enough':!s?'Price is exactly at its 50-day average':!ok?money(b==='q'?f4:fD):`New order at ${clock(next)}`])}
-  if(!S.P.c){const L=DATA.list,x=L[L.length-1],q=x&&x[1];r.push(['c',!x?'Waits for the next file, once a day at '+clock(m.tD+8*H1):q<=.05&&s<0?'Most traders are short, but the trend is down':q>=.95&&s>0?'Most traders are long, but the trend is up':q<=.05||q>=.95?'Signal used. Next look at '+clock(m.tD+8*H1+(m.t>=m.tD+8*H1?D1:0)):`Most traders are not on one side: ${n2(q*100,0)} of 100 (needs below 5 or above 95)`])}
-  if(!m.P.some(x=>x.book[0]==='m'))r.push(['a5','Waits until a Breakout mix trade is 1R in profit']);
+function reasons(m,Q=S){                  // why a part has no order now, and when it is looked at again
+  const r=[];if(!m.started)return r;const s=Q.side(m.tD),t8=m.tD+8*H1;
+  for(const b of ['q','m5','m10','m20']){const x=Q.P[b],k=b==='q',from=k?m.t4:m.tD,next=from+(k?H4:D1);if(Q.O[b]||x&&x.u>0)continue;
+    r.push([b,x?'No room under the 2X limit this time':Q.T.some(z=>z.book===b&&z.t2>=from)?'A trade was closed, no new one yet':k&&!Q.qF[Q.iF.get(from-H4)]?'The last days were not quiet enough':!s?'Price is exactly at its 50-day average':!Q.allowed(from,s)?`Funding ${n2(Q.funding(from),1)}% a year, ${s>0?'longs need less than 15%':'shorts need more than 5%'}`:'New order at the next check',x?0:next])}
+  const c=Q.P.c;if(!c||!(c.u>0)){const L=DATA.list,x=L[L.length-1],late=m.t>=t8&&(!x||x[0]<m.tD-D1),q=x?x[1]:.5,hit=s>0?q<=.05:s<0&&q>=.95;
+    r.push(['c',c?'No room under the 2X limit this time':late||!x?'Waits for the daily file':hit?x[2]>m.t?`Opens a ${s>0?'long':'short'} at this time`:'The last signal is over':`Crowd ${s>0?Math.ceil(q*100):Math.floor(q*100)} of 100, needs ${s>0?'5 or less':'95 or more'}`,c||late?0:m.t<t8?t8:t8+D1])}
+  if(!m.P.some(x=>x.book[0]==='m'))r.push(['a','Only after a Breakout mix trade is 1R in profit',0]);
   return r}
+function plan(m){                         // the list of the first screen; before the start: the orders as they would be right now
+  if(m.started)return [m,S];
+  try{return [{...m,t:START,t4:START,tD:START,started:true},simulate(DATA.RD?[...DATA.D,DATA.RD]:DATA.D,DATA.RF?[...DATA.F,DATA.RF]:DATA.F,[[START,m.p,m.p,m.p,m.p]],new Map(DATA.fund),new Map(DATA.crowd),START,MONEY)]}catch(e){return null}}
 // ---------- pieces of the page ----------
 const ICON={open:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 1.800H1.800v12.400h12.400V10M9 1.800h5.200V7M14 2 6.500 9.500"/></svg>',log:'<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M15 7V1.800H3v14.400h5M6 5.500h6M6 9h2.500"/><circle cx="12.800" cy="13" r="3.600"/><path d="M12.800 11.200V13l1.300.8"/></svg>',x:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m2.500 2.500 11 11m0-11-11 11"/></svg>'};
 const NAV=[['home','Home','<path d="M3 10.500 11 3.500l8 7M5.200 9v9.500h11.600V9M9 18.500v-5h4v5"/>'],['markets','Markets','<path d="M2.500 14.500 8 9l4 3.500 7-8M14 4.500h5V9M2.500 19.500h17"/>'],['trade','Trade','<path d="M3 10a8 8 0 0 1 14.500-3.500M19 3v4h-4M19 12a8 8 0 0 1-14.500 3.500M3 19v-4h4M11 8.500l2.500 2.500-2.500 2.500L8.500 11z"/>'],['futures','Futures','<path d="M17 11V2.500H4v17h8M7.500 7h6M7.500 11h4"/><path d="m16.500 14 3 3-3 3-3-3z" fill="currentColor"/>'],['wallets','Wallets','<path d="M18.500 7V3.500H5a2 2 0 0 0 0 4h14.500v11H5a2 2 0 0 1-2-2v-11"/><path d="m15.500 11.200 1.800 1.800-1.800 1.800-1.800-1.800z"/>']];
@@ -269,16 +278,23 @@ ${row(V('Entry Price (USDC)',n2(x.ep),'w-entry'),V('Mark Price (USDC)',n2(m.p)),
 <div class="tpsl"><span>TP/SL</span><b>-- / ${n2(x.sl)}</b><span>${NAME[x.book]}</span></div>
 <div class="btns"><button class="btn" data-sheet="lev">Leverage</button><button class="btn" data-sheet="tpsl-${x.n}">TP/SL</button><button class="btn" data-sheet="close-${x.n}">Close</button></div></section>`}
 function summary(m){return `<div class="sum">${row(V('Account (USDC)',n2(m.E)),V('Total PNL (USDC)',sg(m.E-MONEY)+' ('+sg((m.E/MONEY-1),pc)+')',0,col(m.E-MONEY)),V('Real leverage',n2(m.E>0?m.gross/m.E:0)+'X','w-real'))}</div>`}
+const lead=x=>`${x.s>0?'Long if Bitcoin is above':'Short if Bitcoin is below'} ${n2(x.l,0)}`,far=(x,m)=>Math.max(0,x.s*(x.l/m.p-1)),togo=(x,m)=>n2(Math.max(0,x.s*(Math.round(x.l)-Math.round(m.p))),0);
+function offRows(r){                      // grey rows: no order now, and why; same reason of several mix parts = one row
+  const g=[];for(const [b,t,n] of r){const z=g.find(q=>b[0]==='m'&&q.b[0][0]==='m'&&q.t===t&&q.n===n);if(z)z.b.push(b);else g.push({b:[b],t,n})}
+  return g.map(({b,t,n})=>`<div class="wl off"><b>${b[0]==='a'?'Added to winner':b.length>1?'Breakout mix, '+b.map(z=>z.slice(1)).join(', ').replace(/, (\d+)$/,' and $1')+' days':NAME[b[0]]}</b><b>${n?clock(n):''}</b><span>${t}</span><span>${n?'next check':''}</span></div>`).join('')}
+function waiting(m){
+  const g=plan(m);if(!g)return '';const c=PREV?m.p-PREV:0,o=orders(...g),w=reasons(...g);
+  return `<div class="wt"><b>${m.started?'Waiting, not opened yet':'Waiting for the start at '+clock(START)}</b>${m.started?'Opens the moment Bitcoin reaches the level':'Levels as they are now, they can still change'}</div>
+<div class="wl"><b>Bitcoin now</b><b class="${col(c)}">${n2(m.p,0)}</b><span>Change in 24 hours</span><span>${PREV?`${sg(c,n2,0)} (${sg(c/PREV,pc,1)})`:'--'}</span></div>`+o.map(x=>{const d=far(x,m)*100;return `<button class="wl${x.u?'':' off'}" data-sheet="ord-${x.b}"><b><span class="side ${x.s>0?'B':'S'}">${x.s>0?'B':'S'}</span>${NAME[x.b]}</b><b class="${d<.5?'yellow':''}">${n2(d,1)}% away</b><span>${x.u?lead(x):'2X limit reached, no more trades now'}</span><span>${togo(x,m)} to go</span></button>`}).join('')+offRows(w)+(o.length+w.length?'':'<div class="none">Nothing is waiting. Every part is in a trade.</div>')}
 function vPos(m){
-  let h=summary(m);if(!m.started)return h+`<div class="empty"><b>The paper account starts ${when(START)}</b>It begins with ${n2(MONEY,0)} USDC. The first orders appear at that time.</div>`;
-  if(m.P.length)return h+m.P.map(x=>posCard(x,m)).join('');
-  const o=orders(m)[0];return h+`<div class="empty"><b>No open position</b>${o?`Next: ${o.s>0?'buy':'sell'} order at ${n2(o.l)}, ${n2(Math.abs(o.l/m.p-1)*100,1)}% away.`:'No order is waiting now.'}<br><button class="btn" data-tab="ord">Open orders</button></div>`}
+  let h=summary(m);if(!m.started)return h+`<div class="empty"><b>The paper account starts ${when(START)}</b>It begins with ${n2(MONEY,0)} USDC.</div>`+waiting(m);
+  return h+(m.P.length?m.P.map(x=>posCard(x,m)).join(''):'<div class="none">No open position</div>')+waiting(m)}
 function vOrd(m){
   const o=orders(m),r=reasons(m);if(!m.started)return vPos(m);
   return o.map(x=>`<section class="card">${head(x.s,`<time>${x.till?'until '+clock(x.till):'while open'}</time>`)}
 <div class="row two"><div><span class="lab">Stop Market</span><span class="big ${x.s>0?'green':'red'}">${x.s>0?'Buy / Long':'Sell / Short'}</span></div><div><span class="lab">Distance</span><span class="big">${n2(Math.abs(x.l/m.p-1)*100)}%</span></div></div>
 ${row(V(`Price ${x.s>0?'above':'below'} (USDC)`,n2(x.l)),V('Amount (BTC)',x.u?n2(x.u,5):'over 2X limit'),V('SL (USDC)',n2(x.l*(1+SLIP*x.s)-x.s*x.d)))}
-<div class="tpsl"><span>${NAME[x.b]}</span><span>loss at SL ${n2(x.u*x.d)}</span></div></section>`).join('')+(o.length?'':`<div class="empty"><b>No open orders</b>The reasons are below.</div>`)+(r.length?`<div class="h">No order now</div>`+r.map(([b,t])=>`<div class="li"><div><b>${b==='a5'?'Added to winner':NAME[b]}</b></div><p>${t}</p></div>`).join(''):'')}
+<div class="tpsl"><span>${NAME[x.b]}</span><span>loss at SL ${n2(x.u*x.d)}</span></div></section>`).join('')+(o.length?'':`<div class="empty"><b>No open orders</b>${r.length?'The reasons are below.':'Every part is in a trade.'}</div>`)+(r.length?`<div class="wt"><b>No order now</b>And the reason</div>`+offRows(r):'')}
 function stats(m){const w=m.won,l=m.T.filter(x=>x.pnl<=0),a=q=>q.length?q.reduce((s,x)=>s+x.pnl,0)/q.length:0;return {w,l,aw:a(w),al:a(l)}}
 function vHis(m){
   const s=stats(m),L=[...m.T].sort((a,b)=>b.t2-a.t2||b.n-a.n);
@@ -319,6 +335,7 @@ function sheet(k){
   else if(a==='about'){t='About this page';h='<p><b class="yellow">Paper only.</b> No real money, no login, no order is ever sent. This page is not an exchange and not linked to one.</p><p>Your phone rebuilds the whole account from public prices each time: candles and funding from Hyperliquid, the long/short file from Binance.</p><p>A trade shows the moment the price reaches it. It is final when the hour is closed.</p>'}
   else if(a==='bell'){const L=happened().slice(0,8);$('dot').hidden=true;t='Trades, live';h=`<button class="sw" role="switch" data-act="sound" aria-checked="${UI.sound}">Sound and vibration<i></i></button><button class="sw" role="switch" data-act="awake" aria-checked="${UI.awake}">Keep the screen on<i></i></button><p style="margin-top:10px">This page reacts within seconds, but only while it is open. Alerts to a closed phone come from the Claude app.</p>`+(L.length?L.map(e=>`<div class="ev"><b class="${e.c==='B1'?'green':e.c==='S1'?'red':''}">${e.a}</b><span>${e.b}, ${when(e.t)}</span></div>`).join(''):'<p>No paper trade so far.</p>')}
   else if(a==='log'){const L=DATA.list,y=L[L.length-1];t='Data check';h=dl([['Status',STATE==='live'?'ok':esc(MSG)],['Last full check',when(DATA.at)],['Closed 1-hour candles until',when(DATA.H[DATA.H.length-1][0]+H1)],['Funding until',when(Math.max(...DATA.fund.map(q=>q[0])))],['Long/short file of',y?when(y[0],{day:'numeric',month:'short',timeZone:'UTC'}):'--']])+'<p>If prices are missing, the page keeps the last checked state and says so. It never guesses.</p>'}
+  else if(a==='ord'){const g=plan(m),o=g&&orders(...g).find(q=>q.b===b);if(!o)return shut();t=NAME[b];h=dl([['Opens',(o.s>0?'Long above ':'Short below ')+n2(o.l)],['Bitcoin now',n2(m.p)],['Still to go',`${togo(o,m)} (${n2(far(o,m)*100)}%)`],['Size (USDC)',o.u?n2(o.u*o.l):'over 2X limit'],['Amount (BTC)',n2(o.u,5)],['First SL',n2(o.l*(1+SLIP*o.s)-o.s*o.d)],['Loss at the SL',n2(o.u*o.d)],['This level counts until',o.till?when(o.till):'the first trade closes']])+`<p>${b==='q'?'After quiet days, when the price leaves the range of the last ten 4-hour candles.':b[0]==='m'?`When the price makes a new ${o.s>0?'high':'low'} of the last ${b.slice(1)} days.`:'A second position, because the first one is then 1R in profit.'}</p>`}
   else if(!x)return shut();
   else if(a==='info'){t=NAME[x.book];h=dl([['Opened',when(x.t)],['Side',x.side>0?'Long':'Short'],['Amount',n2(x.u,5)+' BTC'],['First risk (1R)',n2(x.u*x.dist)],['Result now',sg((m.p-x.ep)*x.side/x.dist,n2,1)+'R'],['Fees and funding so far',sg(x.pnl)]])+'<p>Green bars: each one is 1R in profit. Red bars: how close the SL is.</p>'}
   else if(a==='tpsl'){const l=x.u*x.side*(x.sl-x.ep);t='TP/SL';h=dl([['TP','none, winners run'],['SL now',n2(x.sl)],['First SL',n2(x.sl0)],['Result at the SL',sg(l)],['+2R level',n2(x.ep+x.side*2*x.dist)],['SL at entry',x.be?'yes':x.hit?'at the next 4-hour close':'after +2R']])+`<p>${x.book==='q'?'The SL follows the last 5 candles, every 4 hours.':x.book[0]==='m'?'The SL follows the last '+TRAIL[x.book]+' days, every day at '+clock(m.tD+D1)+'.':x.book[0]==='a'?'This one leaves together with its first trade, or at its own SL.':'This one leaves after 3 days, or at its SL.'}</p>`}
